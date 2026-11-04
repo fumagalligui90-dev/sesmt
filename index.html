@@ -2279,7 +2279,8 @@ function destinoFila(it) { return it.tipo === 'veic' ? 'veic|' + it.mes + '|' + 
 function naFila(destino) { return FILA.itens.filter(function (x) { return destinoFila(x) === destino; }); }
 function novaChave() { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9); }
 function erroDeRede(e) {
-  return !navigator.onLine || e instanceof TypeError || /Resposta inesperada|Failed to fetch|Load failed|NetworkError|sess[aã]o/i.test(String(e && e.message));
+  // OCUPADO / tempo limite: o servidor estava ocupado; a foto fica na fila e vai de novo sozinha
+  return !navigator.onLine || e instanceof TypeError || /Resposta inesperada|Failed to fetch|Load failed|NetworkError|sess[aã]o|OCUPADO|tempo limite|bloqueio|timed? ?out|timeout/i.test(String(e && e.message));
 }
 
 // Faixa com as miniaturas que ainda estão no celular (dentro da tela do veículo ou da casa)
