@@ -2055,15 +2055,37 @@ function desenharChecklist() {
   tela(h);
 }
 
-async function salvarDoc(i, status, link, obs, silencioso) {
-  const it = E.chk.itens[i], mes = E.chk.mes, tok = TOK;
+/* Gravações uma de cada vez, na ordem dos toques. A resposta do servidor só redesenha a tela
+   quando a fila esvazia: assim marcar vários itens seguidos não faz os outros "desmarcarem" sozinhos. */
+function filaGravacao() { return { fila: Promise.resolve(), pend: 0, erro: false }; }
+function emOrdem(f, tarefa) {
+  f.pend++;
+  const p = f.fila.then(tarefa).catch(function () { }).then(function () { f.pend--; });
+  f.fila = p;
+  return p;
+}
+const SALVA_CHK = filaGravacao(), SALVA_AG = filaGravacao();
+function telaAberta(chave, aba) {
+  const topo = PILHA[PILHA.length - 1];
+  return !!topo && topo.chave === chave && E.abaAg === aba;
+}
+
+function salvarDoc(i, status, link, obs, silencioso) {
+  const it = E.chk.itens[i], mes = E.chk.mes, item = it.item;
+  const lk = link == null ? it.link : link, ob = obs == null ? it.obs : obs;
   if (!silencioso) carregando(true);
-  try {
-    const c = await run('apiMarcarEntrega', mes, it.item, status, link == null ? it.link : link, obs == null ? it.obs : obs);
+  return emOrdem(SALVA_CHK, async function () {
+    let c = null;
+    try { c = await run('apiMarcarEntrega', mes, item, status, lk, ob); }
+    catch (e) { SALVA_CHK.erro = true; falha(e); }
     esquecer(['apiChecklistMes', 'apiAgenda', 'apiDesempenho', 'apiPainel']);
-    if (tok === TOK && E.chk && E.chk.mes === mes) { E.chk = c; const y = window.scrollY; desenharChecklist(); window.scrollTo(0, y); }
-  } catch (e) { falha(e); if (tok === TOK) agChecklist(mes); }
-  if (!silencioso) carregando(false);
+    if (!silencioso) carregando(false);
+    if (SALVA_CHK.pend > 1) return;                   // ainda tem toque na fila: mantém o que está na tela
+    const erro = SALVA_CHK.erro; SALVA_CHK.erro = false;
+    if (!E.chk || E.chk.mes !== mes || !telaAberta('agenda', 'check')) return;
+    if (c && !erro) { E.chk = c; const y = window.scrollY; desenharChecklist(); window.scrollTo(0, y); }
+    else agChecklist(mes);                            // deu erro: mostra o que ficou gravado de verdade
+  });
 }
 
 /* Muda a tela na hora; o servidor confirma por trás */
@@ -2078,6 +2100,7 @@ function otimista(i, st) {
 }
 function marcarDoc(i, marcado) {
   const it = E.chk.itens[i];
+  if ((it.status === 'OK' || it.status === 'ATRASO') === marcado) return;
   if (!marcado && it.auto && !it.data) aviso('Este item está marcado automaticamente pelo app (' + it.detalhe + ').');
   otimista(i, marcado ? 'OK' : 'PENDENTE');
   salvarDoc(i, marcado ? 'ENTREGUE' : '', null, null, true);
@@ -2160,6 +2183,7 @@ function desenharAgenda() {
 
 async function salvarAtiv(btn) {
   btn.disabled = true; carregando(true);
+  await SALVA_AG.fila;
   try {
     const d = $('agdata').value;
     E.ag = await run('apiAgendaSalvar', d, $('aghora').value, $('agtit').value, $('agobs').value);
@@ -2170,20 +2194,28 @@ async function salvarAtiv(btn) {
   carregando(false);
 }
 
-async function concluirAtiv(linha, feita) {
-  Object.keys(E.ag.dias).forEach(function (d) { E.ag.dias[d].forEach(function (ev) { if (ev.tipo === 'ativ' && ev.linha === linha) ev.feita = feita; }); });
+function concluirAtiv(linha, feita) {
+  linha = Number(linha);
+  Object.keys(E.ag.dias).forEach(function (d) { E.ag.dias[d].forEach(function (ev) { if (ev.tipo === 'ativ' && Number(ev.linha) === linha) ev.feita = feita; }); });
   const y = window.scrollY; desenharAgenda(); window.scrollTo(0, y);
-  const tok = TOK, mes = E.ag.mes;
-  try {
-    const a = await run('apiAgendaConcluir', linha, feita, mes);
+  const mes = E.ag.mes;
+  return emOrdem(SALVA_AG, async function () {
+    let a = null;
+    try { a = await run('apiAgendaConcluir', linha, feita, mes); }
+    catch (e) { SALVA_AG.erro = true; falha(e); }
     esquecer(['apiAgenda']);
-    if (tok === TOK && E.ag.mes === mes) { E.ag = a; const y2 = window.scrollY; desenharAgenda(); window.scrollTo(0, y2); }
-  } catch (e) { falha(e); agCalendario(mes); }
+    if (SALVA_AG.pend > 1) return;
+    const erro = SALVA_AG.erro; SALVA_AG.erro = false;
+    if (!E.ag || E.ag.mes !== mes || !telaAberta('agenda', 'cal')) return;
+    if (a && !erro) { E.ag = a; const y2 = window.scrollY; desenharAgenda(); window.scrollTo(0, y2); }
+    else agCalendario(mes);
+  });
 }
 
 async function removerAtiv(linha) {
   if (!confirm('Excluir esta atividade da agenda?')) return;
   carregando(true);
+  await SALVA_AG.fila;
   try { E.ag = await run('apiAgendaRemover', linha, E.ag.mes); desenharAgenda(); aviso('✔ Atividade excluída'); } catch (e) { falha(e); }
   carregando(false);
 }
