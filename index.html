@@ -2047,7 +2047,6 @@ function desenharChecklist() {
       (it.obs ? '<span class="sub">Obs.: ' + esc(it.obs) + '</span>' : '') +
       (urlSegura(it.link) ? '<a href="' + esc(urlSegura(it.link)) + '" target="_blank" rel="noopener noreferrer" class="sub">Abrir arquivo</a>' : '') +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><span class="' + st[0] + '">' + st[1] + '</span>' +
-      '<button class="sec peq" onclick="detalheDoc(' + i + ')">Link / obs.</button>' +
       '<button class="sec peq" onclick="naDoc(' + i + ')">' + (it.status === 'NA' ? 'Aplica-se' : 'Não se aplica') + '</button></div></div></div>';
   });
   h += '</div><button class="sec" onclick="cfgTabela(\'docs\')">Editar, incluir ou remover itens do checklist</button>' +
@@ -2109,15 +2108,6 @@ function naDoc(i) {
   const na = E.chk.itens[i].status === 'NA';
   otimista(i, na ? 'PENDENTE' : 'NA');
   salvarDoc(i, na ? '' : 'NÃO SE APLICA', null, null, true);
-}
-function detalheDoc(i) {
-  const it = E.chk.itens[i];
-  const link = prompt('Link do arquivo no Drive (opcional):', it.link || '');
-  if (link === null) return;
-  const obs = prompt('Observação (opcional):', it.obs || '');
-  if (obs === null) return;
-  const st = it.status === 'OK' || it.status === 'ATRASO' ? 'ENTREGUE' : (it.status === 'NA' ? 'NÃO SE APLICA' : 'ENTREGUE');
-  salvarDoc(i, st, link, obs);
 }
 
 const COR_EV = { prazo: '#8E1B1B', ok: '#145C32', doc: '#1F3864', venc: '#D9822B', feriado: '#8892A3', extra: '#5B5FC7', ativ: '#0E7C86' };
