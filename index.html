@@ -977,6 +977,7 @@ marcar('veiculo', function () { verVeiculo(i); });
   E.vi = i;
   const un = v.medicao === 'HORÍMETRO' ? 'h' : 'km';
   cabec(v.tipo + ' · ' + v.placa, v.marca + ' · ' + v.operador);
+  const ob = obsVeicTela(v);
   let h = '';
   h += '<section class="card" style="display:flex;flex-direction:column;gap:10px"><span class="rotulo">FOTOS · ' + esc(r.mes) + '</span>';
   r.secoes.forEach(function (s, k) {
@@ -987,7 +988,11 @@ marcar('veiculo', function () { verVeiculo(i); });
       '<button class="sec peq" onclick="escolherFotos(' + k + ')">+ Fotos</button></div>';
     if (E.vsec === k && v.fotos[k]) h += gradeFotosVeic(v, k);
     h += faixaFila('veic|' + r.mes + '|' + v.placa + '|' + k, 'filaV' + k);
+    h += '<div class="campo" style="margin:-2px 0 6px"><label for="vobs' + k + '">Observação desta parte (opcional)</label>' +
+      '<textarea id="vobs' + k + '" rows="2" placeholder="Sai no campo OBSERVAÇÕES desta parte do relatório" oninput="digitarObsVeic(' + k + ', this)" ' +
+      'style="font-family:inherit;font-size:15px;border-radius:10px;border:1.5px solid var(--borda);padding:10px">' + esc(ob[k] || '') + '</textarea></div>';
   });
+  h += '<span class="sub">As observações são gravadas ao tocar em Salvar ou ao gerar o relatório.</span>';
   if (urlSegura(v.pastaUrl)) h += '<a href="' + esc(urlSegura(v.pastaUrl)) + '" target="_blank" rel="noopener noreferrer" class="sub">Abrir a pasta no Drive</a>';
   h += '</section>';
 
@@ -1082,6 +1087,23 @@ async function enviarFotos(files) {
 }
 
 
+/* Observações do relatório (uma por parte das fotos). O que foi digitado e ainda não salvo fica guardado
+   aqui, para não sumir quando a tela é redesenhada (fotos chegando, ver fotos etc.). */
+function chaveObsVeic(v) { return E.veic.mes + '|' + v.placa; }
+function obsVeicTela(v) {
+  E.vobsRasc = E.vobsRasc || {};
+  return E.vobsRasc[chaveObsVeic(v)] || (v.obs || []).slice();
+}
+function digitarObsVeic(k, el) {
+  const v = E.veic.veiculos[E.vi], a = obsVeicTela(v);
+  a[k] = el.value;
+  E.vobsRasc[chaveObsVeic(v)] = a;
+}
+function obsVeicMudou(v) {
+  const a = obsVeicTela(v), b = v.obs || [];
+  return E.veic.secoes.some(function (s, k) { return String(a[k] || '').trim() !== String(b[k] || '').trim(); });
+}
+
 /* Dados do odômetro da tela do veículo. anterior só vai quando foi mudado:
    número = digitado à mão; '' = voltar a pegar do mês anterior (automático) */
 function dadosKm(v, voltarAuto) {
@@ -1090,16 +1112,18 @@ function dadosKm(v, voltarAuto) {
   const ant = so($('lant') ? $('lant').value : '');
   if (voltarAuto) d.anterior = '';
   else if (ant && ant !== so(l && l.anterior)) d.anterior = ant;
+  if (obsVeicMudou(v)) { const a = obsVeicTela(v); d.obs = E.veic.secoes.map(function (s, k) { return String(a[k] || ''); }); }
   return d;
 }
 function kmMudou(v) {
   const d = dadosKm(v), l = v.leitura, so = function (x) { return String(x == null ? '' : x).replace(/\D/g, ''); };
-  return d.anterior != null || so(d.atual) !== so(l && l.atual) ||
+  return d.anterior != null || d.obs != null || so(d.atual) !== so(l && l.atual) ||
     (String(d.operador || '').trim() && String(d.operador).trim().toUpperCase() !== String(v.operador || '').trim().toUpperCase());
 }
 async function gravarKm(v, d) {
   const r = await run('apiEditarVeiculo', E.veic.mes, v.placa, d);
   if (r.km) v.leitura = r.km;
+  if (r.obs) { v.obs = r.obs; delete E.vobsRasc[chaveObsVeic(v)]; }
   ['operador'].forEach(function (c) { const x = String(d[c] || '').trim().toUpperCase(); if (x) v[c] = x; });
   if (v.gerado) delete PDFS[v.gerado.url];
   esquecer(['apiVeiculos', 'apiPainel', 'apiChecklistMes', 'apiAgenda']);
