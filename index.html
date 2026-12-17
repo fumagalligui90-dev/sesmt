@@ -993,10 +993,13 @@ marcar('veiculo', function () { verVeiculo(i); });
 
   const l = v.leitura;
   h += '<section class="card" style="display:flex;flex-direction:column;gap:12px"><span class="rotulo">' + (un === 'h' ? 'HORÍMETRO' : 'ODÔMETRO') + '</span>' +
-    '<div class="grade2"><div><div class="sub">Leitura anterior</div><b style="font-size:20px">' + (l && l.anterior != null ? num(l.anterior) + ' ' + un : '—') + '</b></div>' +
-    '<div><div class="sub">Saldo do mês</div><b style="font-size:20px">' + (l && l.saldo != null ? num(l.saldo) + ' ' + un : '—') + '</b></div></div>' +
+    '<div class="campo"><label for="lant">Leitura anterior' + (l && l.manual ? ' (digitada à mão)' : '') + '</label>' +
+    '<input id="lant" inputmode="numeric" placeholder="Só números" value="' + (l && l.anterior != null ? esc(l.anterior) : '') + '">' +
+    (l && l.manual ? '<button class="sec peq" style="align-self:flex-start;width:auto" onclick="kmAnteriorAutomatico(this)">Voltar a pegar do mês anterior</button>'
+      : '<span class="sub">Vem do mês anterior. Se estiver errada, digite a certa e salve.</span>') + '</div>' +
     '<div class="campo"><label for="leit">Leitura atual do painel</label>' +
     '<input id="leit" inputmode="numeric" placeholder="Só números" value="' + (l ? esc(l.atual) : '') + '"></div>' +
+    '<div><div class="sub">Saldo do mês</div><b style="font-size:20px">' + (l && l.saldo != null ? num(l.saldo) + ' ' + un : '—') + '</b></div>' +
     '<div class="campo"><label for="voper">Operador</label><input id="voper" autocapitalize="characters" value="' + esc(v.operador || '') + '"></div>' +
     '<button onclick="salvarLeitura(this)">' + (v.gerado ? 'Salvar e atualizar relatório' : 'Salvar') + '</button>' +
     (v.gerado ? '<span class="sub">O relatório ' + esc(v.gerado.codigo) + ' é corrigido no mesmo arquivo: mesmo número e mesmas fotos.</span>' : '') + '</section>';
@@ -1079,22 +1082,43 @@ async function enviarFotos(files) {
 }
 
 
-async function salvarLeitura(btn) {
-  const i = E.vi, v = E.veic.veiculos[i];
+/* Dados do odômetro da tela do veículo. anterior só vai quando foi mudado:
+   número = digitado à mão; '' = voltar a pegar do mês anterior (automático) */
+function dadosKm(v, voltarAuto) {
   const d = { atual: $('leit').value, operador: $('voper').value };   // marca e modelo: só nas Configurações
+  const l = v.leitura, so = function (x) { return String(x == null ? '' : x).replace(/\D/g, ''); };
+  const ant = so($('lant') ? $('lant').value : '');
+  if (voltarAuto) d.anterior = '';
+  else if (ant && ant !== so(l && l.anterior)) d.anterior = ant;
+  return d;
+}
+function kmMudou(v) {
+  const d = dadosKm(v), l = v.leitura, so = function (x) { return String(x == null ? '' : x).replace(/\D/g, ''); };
+  return d.anterior != null || so(d.atual) !== so(l && l.atual) ||
+    (String(d.operador || '').trim() && String(d.operador).trim().toUpperCase() !== String(v.operador || '').trim().toUpperCase());
+}
+async function gravarKm(v, d) {
+  const r = await run('apiEditarVeiculo', E.veic.mes, v.placa, d);
+  if (r.km) v.leitura = r.km;
+  ['operador'].forEach(function (c) { const x = String(d[c] || '').trim().toUpperCase(); if (x) v[c] = x; });
+  if (v.gerado) delete PDFS[v.gerado.url];
+  esquecer(['apiVeiculos', 'apiPainel', 'apiChecklistMes', 'apiAgenda']);
+  return r;
+}
+
+async function salvarLeitura(btn, voltarAuto) {
+  const i = E.vi, v = E.veic.veiculos[i];
+  const d = dadosKm(v, voltarAuto);
   btn.disabled = true; carregando(true);
   if (v.gerado) aviso('Salvando e corrigindo o relatório…', 60000);
   try {
-    const r = await run('apiEditarVeiculo', E.veic.mes, v.placa, d);
-    if (r.km) v.leitura = r.km;
-    ['operador'].forEach(function (c) { const x = String(d[c] || '').trim().toUpperCase(); if (x) v[c] = x; });
-    if (v.gerado) delete PDFS[v.gerado.url];
-    esquecer(['apiVeiculos', 'apiPainel', 'apiChecklistMes', 'apiAgenda']);
+    const r = await gravarKm(v, d);
     aviso((r.atualizado ? '✔ Salvo e relatório ' + r.codigo + ' atualizado' : '✔ Salvo') + (r.avisos && r.avisos.length ? ' · ' + r.avisos.join(' ') : ''), 8000);
     if (E.vi === i && E.veic.veiculos[i] === v) verVeiculo(i);
   } catch (e) { falha(e); btn.disabled = false; }
   carregando(false);
 }
+function kmAnteriorAutomatico(btn) { return salvarLeitura(btn, true); }
 
 /* Refaz o relatório já pronto com as fotos e dados atuais (mesmo número; o antigo vai para a lixeira) */
 async function regerarVeiculo(btn) {
@@ -1103,8 +1127,9 @@ async function regerarVeiculo(btn) {
   if (!confirm('Gerar de novo o relatório ' + v.gerado.codigo + ' de ' + v.tipo + ' ' + v.placa + ' com as fotos e dados atuais? O número continua o mesmo e o arquivo antigo vai para a lixeira.')) return;
   const antigo = v.gerado.url;
   btn.disabled = true; carregando(true);
-  aviso('Gerando de novo o relatório de ' + v.tipo + ' ' + v.placa + '… pode levar até 5 minutos, não feche o app.', 360000);
   try {
+    if (kmMudou(v)) { aviso('Salvando a leitura…', 60000); await gravarKm(v, dadosKm(v)); }
+    aviso('Gerando de novo o relatório de ' + v.tipo + ' ' + v.placa + '… pode levar até 5 minutos, não feche o app.', 360000);
     const r = await run('apiRegerarVeiculo', mes, v.placa);
     delete PDFS[antigo];
     v.gerado = r.gerado || null;
@@ -1119,8 +1144,9 @@ async function regerarVeiculo(btn) {
 async function gerarUmVeiculo(btn) {
   const i = E.vi, v = E.veic.veiculos[i], mes = E.veic.mes;
   btn.disabled = true; carregando(true);
-  aviso('Gerando o relatório de ' + v.tipo + ' ' + v.placa + '…', 300000);
   try {
+    if (kmMudou(v)) { aviso('Salvando a leitura…', 60000); await gravarKm(v, dadosKm(v)); }
+    aviso('Gerando o relatório de ' + v.tipo + ' ' + v.placa + '…', 300000);
     const r = await run('apiGerarVeiculo', mes, v.placa);
     if (r.gerado) v.gerado = r.gerado;
     esquecer(['apiVeiculos', 'apiPainel', 'apiChecklistMes', 'apiAgenda', 'apiDesempenho']);
